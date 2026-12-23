@@ -95,6 +95,8 @@ services:
         condition: service_healthy
     environment:
       KC_DOMAIN: ${KC_DOMAIN}
+      # The other name, which Caddy redirects to KC_DOMAIN (PRODUCTION.md, "The second name").
+      KC_DOMAIN_ALT: ${KC_DOMAIN_ALT:?set KC_DOMAIN_ALT in .env}
       ADMIN_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:?set ADMIN_ALLOWED_IPS in .env}
     ports:
       - "80:80"

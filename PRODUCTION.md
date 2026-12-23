@@ -98,6 +98,23 @@ To check, **on the laptop** (every line should show the two records, except
 for r in "" @1.1.1.1 @8.8.8.8; do for n in auth.finance-nl.com app.finance-nl.com finance-nl.com; do echo "$n ${r:-local}: $(dig $r +short CAA $n | sort | tr '\n' ' ')"; done; done
 ```
 
+### The second name
+
+During the move from `finance-nl.com` to `zettelkast.com` the server has two
+names, both in `/opt/auth/.env`:
+
+- `KC_DOMAIN`: the public name. Keycloak's `KC_HOSTNAME`, and so the issuer in
+  every token, comes from it.
+- `KC_DOMAIN_ALT`: the other name. Caddy answers it with a 307 to the same path
+  and query at `KC_DOMAIN`. Keycloak never answers under it.
+
+Before the switch `KC_DOMAIN_ALT` is `auth.zettelkast.com`, so Caddy already
+holds its certificate. The switch swaps the two values and runs
+`docker compose up -d`, which recreates `keycloak` and `caddy`; swapping them
+back is the rollback. Every app must change its expected issuer at the same
+moment, and every user signs in again. When the old name is retired, remove
+the variable, its Caddyfile block and this section.
+
 ### Containers ([`deploy/docker-compose.yml`](deploy/docker-compose.yml))
 
 - Images pinned to an exact version and digest.
@@ -1082,7 +1099,8 @@ Rules:
   it. Attach only the containers Caddy proxies to, never a database, and
   only projects of this server's owner.
 - A site file holds only site blocks for the project's own hostnames: no
-  global options block, no `auth.finance-nl.com`, no catch-all address such
+  global options block, neither name of the auth server (`KC_DOMAIN`,
+  `KC_DOMAIN_ALT`), no catch-all address such
   as `:443` or `https://`. Point the hostname's DNS record at the server,
   and give it the two CAA records (see "DNS"), before installing the file,
   because Caddy requests the certificate as soon as it loads the site.

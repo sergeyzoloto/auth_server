@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-23 (DOM-1a)
+
+First server step of the move to `zettelkast.com`: Caddy knows a second name of the auth server and redirects it to the
+first. Keycloak and the issuer are unchanged. The commit of this entry, on `main`. **Not deployed.**
+
+**Changes**
+
+- `deploy/Caddyfile`: a site for `KC_DOMAIN_ALT`, a 307 to the same path and query at `KC_DOMAIN`.
+- `deploy/docker-compose.yml`: the `caddy` service gets `KC_DOMAIN_ALT`, required. `keycloak` is unchanged.
+- `deploy/.env.example`, `PRODUCTION.md` ("The second name"): the variable and how the switch uses it.
+
+**Verified**
+
+- Caddy 2.11.9, `caddy validate` with the finance repository's site files, before and after swapping the two names; the
+  redirect keeps path and query (a local run with internal certificates).
+
+**Open**
+
+- `KC_DOMAIN_ALT=auth.zettelkast.com` in the server's `.env`, then `deploy/sync.sh`. The DNS record comes first.
+
 ## 2026-11-17 (OPS-5-doc)
 
 OPS-5's deploy and UptimeRobot's setup recorded, as the PM read them from the owner's outputs (the finance repository's

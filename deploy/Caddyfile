@@ -1,6 +1,6 @@
 # Caddy automatically obtains and renews a Let's Encrypt certificate for the domain,
 # redirects HTTP -> HTTPS, and sets X-Forwarded-For/Proto/Host.
-# KC_DOMAIN and ADMIN_ALLOWED_IPS come from the caddy service's environment (.env).
+# KC_DOMAIN, KC_DOMAIN_ALT and ADMIN_ALLOWED_IPS come from the caddy service's environment (.env).
 
 # Port 80 only redirects to HTTPS. It is declared explicitly so that the Server
 # header can be removed here too; Caddy still answers ACME HTTP challenges first.
@@ -54,6 +54,18 @@ http://{$KC_DOMAIN} {
 	handle {
 		reverse_proxy auth-keycloak:8080
 	}
+}
+
+# The auth server's other name during the move to zettelkast.com: it only sends
+# on to the same path and query at KC_DOMAIN, so Keycloak never answers under two
+# names. 307, not 308: browsers cache a permanent redirect, and swapping the two
+# names back must work at once (PRODUCTION.md, "The second name").
+{$KC_DOMAIN_ALT} {
+	header {
+		-Server
+		-Via
+	}
+	redir https://{$KC_DOMAIN}{uri} 307
 }
 
 # Sites of other projects on this server: every /opt/caddy-sites/*.caddy on the
