@@ -3,7 +3,7 @@
 One Hetzner Cloud VPS runs the whole stack from [`deploy/`](deploy/):
 Keycloak, Postgres and Caddy under Docker Compose, in `/opt/auth`.
 
-- Public URL: `https://auth.finance-nl.com`, realm `myapps`
+- Public URL: `https://auth.zettelkast.com`, realm `myapps`
 - Server: `2.28.108.199` (Ubuntu 26.04, 2 vCPU, 3.7 GiB RAM + 2 GB swap),
   SSH as `root` with a key only
 - Versions: Keycloak 26.8.2 (26.7.4 until OPS-4's deploy), Postgres 16.16 and Caddy 2.11.9 (16.15 and 2.11.4 until OPS-5's deploy, D-936)
@@ -46,7 +46,7 @@ console or with kcadm (see "Admin CLI"), and the nightly dump covers them.
   through `caddy-site install`, which validates them), and Caddy is also on
   the Docker network `edge`, where those projects' containers are. The
   admin allowlist, the header removal and the access log apply to
-  `auth.finance-nl.com` only. Caddy reaches Keycloak as `auth-keycloak`, a
+  `auth.zettelkast.com` only. Caddy reaches Keycloak as `auth-keycloak`, a
   name that exists only on the stack's own network. See "Hosting another
   project behind this Caddy".
 - The `Server` and `Via` response headers are removed. Keycloak sets HSTS,
@@ -65,37 +65,46 @@ console or with kcadm (see "Admin CLI"), and the nightly dump covers them.
 
 ### DNS
 
-finance-nl.com's DNS is at Squarespace. `auth.finance-nl.com` and
-`app.finance-nl.com` are A records for `2.28.108.199`, with no AAAA record
-(see IPv6 above). Each of the two names has exactly two CAA records, and
-`finance-nl.com` itself has none (checked 2026-09-28 against the laptop's
-resolver, 1.1.1.1 and 8.8.8.8):
+Since the move of 2026-12-24 the names are under `zettelkast.com`, whose DNS is
+at Cloudflare. `auth.zettelkast.com` and `finance.zettelkast.com` are A
+records for `2.28.108.199`, **DNS only** (grey cloud), with no AAAA record (see
+IPv6 above). Never proxy them: Caddy issues their certificates, and behind
+Cloudflare's proxy the admin allowlist would see Cloudflare's addresses
+instead of the visitor's. Each has exactly two CAA records:
 
 ```text
-auth.finance-nl.com.  CAA  0 issue "letsencrypt.org"
-auth.finance-nl.com.  CAA  0 issue "sectigo.com"
-app.finance-nl.com.   CAA  0 issue "letsencrypt.org"
-app.finance-nl.com.   CAA  0 issue "sectigo.com"
+auth.zettelkast.com.     CAA  0 issue "letsencrypt.org"
+auth.zettelkast.com.     CAA  0 issue "sectigo.com"
+finance.zettelkast.com.  CAA  0 issue "letsencrypt.org"
+finance.zettelkast.com.  CAA  0 issue "sectigo.com"
 ```
 
-- A certificate authority must check CAA before it issues: only these two
-  may issue certificates for `auth.finance-nl.com` and `app.finance-nl.com`.
-- `letsencrypt.org`: Let's Encrypt, Caddy's first issuer. Both current
+Cloudflare may add its own certificate authorities to a CAA answer; that
+doesn't stop Let's Encrypt.
+
+- `letsencrypt.org`: Let's Encrypt, Caddy's first issuer. The current
   certificates come from it.
 - `sectigo.com`: ZeroSSL, whose certificates Sectigo issues, is Caddy's
-  fallback issuer. In Caddy 2.11.4 (not tried again on 2.11.9, which the rehearsal ran with local certificates) the fallback is active only when the
-  Caddyfile sets a global `email` option; `deploy/Caddyfile` sets none, so
-  today Caddy asks only Let's Encrypt (and keeps retrying it). The record
-  lets ZeroSSL issue without a DNS change if `email` is ever added.
-- `finance-nl.com` has no CAA record, so a new name under it has no
-  restriction until it gets its own. Give every new hostname the same two
-  records.
+  fallback issuer. In Caddy 2.11.4 (not tried again on 2.11.9) the fallback is
+  active only when the Caddyfile sets a global `email` option;
+  `deploy/Caddyfile` sets none, so today Caddy asks only Let's Encrypt. The
+  record lets ZeroSSL issue without a DNS change if `email` is ever added.
+- Give every new hostname on this server the same two records, DNS only.
+- Not on this server: `zettelkast.com` and `www.zettelkast.com` are proxied
+  records with a Cloudflare redirect rule to `cv.zettelkast.com`, which is
+  Cloudflare Pages.
 
-To check, **on the laptop** (every line should show the two records, except
-`finance-nl.com`, which shows none):
+The old names stay until the transition period ends: finance-nl.com's DNS is
+at Squarespace, and `auth.finance-nl.com`, `app.finance-nl.com`,
+`finance-nl.com` and `www.finance-nl.com` point at `2.28.108.199`. Caddy only
+redirects them (307 until the January import, then 308): `auth.finance-nl.com`
+through `KC_DOMAIN_ALT` (below), the other three through Finance Tracker's
+site files. The domain and its mail stay after that.
+
+To check, **on the laptop** (each line should show the two records):
 
 ```bash
-for r in "" @1.1.1.1 @8.8.8.8; do for n in auth.finance-nl.com app.finance-nl.com finance-nl.com; do echo "$n ${r:-local}: $(dig $r +short CAA $n | sort | tr '\n' ' ')"; done; done
+for r in "" @1.1.1.1 @8.8.8.8; do for n in auth.zettelkast.com finance.zettelkast.com; do echo "$n ${r:-local}: $(dig $r +short CAA $n | sort | tr '\n' ' ')"; done; done
 ```
 
 ### The second name
@@ -108,12 +117,15 @@ names, both in `/opt/auth/.env`:
 - `KC_DOMAIN_ALT`: the other name. Caddy answers it with a 307 to the same path
   and query at `KC_DOMAIN`. Keycloak never answers under it.
 
-Before the switch `KC_DOMAIN_ALT` is `auth.zettelkast.com`, so Caddy already
-holds its certificate. The switch swaps the two values and runs
-`docker compose up -d`, which recreates `keycloak` and `caddy`; swapping them
-back is the rollback. Every app must change its expected issuer at the same
-moment, and every user signs in again. When the old name is retired, remove
-the variable, its Caddyfile block and this section.
+Since the switch of 2026-12-24 (about 12:51 UTC) `KC_DOMAIN` is
+`auth.zettelkast.com` and `KC_DOMAIN_ALT` is `auth.finance-nl.com`. Before it
+they were the other way round, so Caddy already held the new certificate. The
+switch swapped the two values in `.env` and recreated `keycloak` and `caddy`;
+swapping them back is the rollback, and every app must change its expected
+issuer at the same moment (every user signs in again). Copies of the `.env`
+files from before the switch are `/root/auth.env.before-window` and
+`/root/finance.env.before-window`. When the old name is retired, remove the
+variable, its Caddyfile block and this section.
 
 ### Containers ([`deploy/docker-compose.yml`](deploy/docker-compose.yml))
 
@@ -194,7 +206,7 @@ realm import, with a dev secret) and the user `testuser` were deleted; stage
 
 ### Client `finance-tracker` (Finance Tracker)
 
-Finance Tracker (`https://app.finance-nl.com`, its own repository) signs
+Finance Tracker (`https://finance.zettelkast.com`, its own repository) signs
 users in as a backend-for-frontend: its Spring backend runs the
 authorization code flow with PKCE, keeps the tokens in its server-side
 session and gives the browser only an `HttpOnly` session cookie. So the
@@ -206,12 +218,12 @@ nothing. Created with kcadm on 2026-09-27 (stage 5):
 | Client authentication          | on (`client-secret`)                                                                                                  | the backend can keep a secret, and the code exchange and refreshes then need it                                                                                                    |
 | Flows                          | standard flow only; implicit flow, direct access grants and service account off; consent off                          | the app only needs the code flow, nobody types a password into anything but Keycloak's page, and it is a first-party app                                                           |
 | PKCE                           | `pkce.code.challenge.method` = `S256` on the client                                                                   | the realm's client policy covers only public clients. Spring Security 6.5 sends `code_challenge_method=S256` because the app sets `requireProofKey(true)`                          |
-| Valid redirect URI             | `https://app.finance-nl.com/login/oauth2/code/keycloak`, exact                                                        | Spring's callback `{baseUrl}/login/oauth2/code/keycloak`. An exact URI leaves no room for redirects elsewhere on the site                                                          |
-| Valid post logout redirect URI | `https://app.finance-nl.com/`                                                                                         | where the app's logout handler returns to (`{baseUrl}/`)                                                                                                                           |
+| Valid redirect URI             | `https://finance.zettelkast.com/login/oauth2/code/keycloak`, exact; until the old name is retired also `https://app.finance-nl.com/…`                                                        | Spring's callback `{baseUrl}/login/oauth2/code/keycloak`. An exact URI leaves no room for redirects elsewhere on the site                                                          |
+| Valid post logout redirect URI | `https://finance.zettelkast.com/`                                                                                         | where the app's logout handler returns to (`{baseUrl}/`)                                                                                                                           |
 | Web origins                    | none                                                                                                                  | the browser never calls Keycloak with CORS; every token request comes from the backend                                                                                             |
 | Full scope allowed             | off                                                                                                                   | tokens carry only this client's own roles, no realm roles and no other client's roles                                                                                              |
 | Front-channel logout           | off; no back-channel logout URL                                                                                       | the app has neither endpoint. A logout elsewhere ends the app's session at its next token refresh, within about 5 minutes                                                          |
-| Base URL                       | `https://app.finance-nl.com/`                                                                                         | the app's link in the account console                                                                                                                                              |
+| Base URL                       | `https://finance.zettelkast.com/`                                                                                         | the app's link in the account console                                                                                                                                              |
 | Client role                    | `user`, in `default-roles-myapps`                                                                                     | the backend requires it (see "Audience and role")                                                                                                                                  |
 | Mapper                         | `finance-tracker audience`: Audience, Included Client Audience `finance-tracker`, access token and introspection only | see "Audience and role"                                                                                                                                                            |
 | Secret                         | generated by Keycloak when the client was created                                                                     | never read on the server or put in this repository; it is copied from the admin console (Clients → `finance-tracker` → Credentials) into the app's `.env` when the app is deployed |
@@ -222,7 +234,7 @@ The app's local development uses the dev stack's Keycloak at
 #### Audience and role
 
 The backend accepts an access token only if its `iss` is
-`https://auth.finance-nl.com/realms/myapps`, its `aud` contains
+`https://auth.zettelkast.com/realms/myapps`, its `aud` contains
 `finance-tracker` and `resource_access.finance-tracker.roles` contains
 `user`. It ignores realm roles on purpose. The user id is `sub`; `email`,
 `name` and `preferred_username` are only shown.
@@ -260,7 +272,7 @@ on 2026-09-27 (scope `openid profile email`, personal values redacted):
 
 ```json
 {
-  "iss": "https://auth.finance-nl.com/realms/myapps",
+  "iss": "https://auth.zettelkast.com/realms/myapps",
   "aud": "finance-tracker",
   "azp": "finance-tracker",
   "sub": "7df2283a-b1c7-4959-a9ac-e88f71859ba6",
@@ -295,7 +307,7 @@ flow and import mode, and both show a button on the login page.
 | Sync mode                       | import                                                                                                     | import                                                                                        |
 | Store tokens, link only, hidden | off                                                                                                        | off                                                                                           |
 | Configured at the provider      | Google Cloud Console → Google Auth Platform → Clients: the web application client with the client ID above | GitHub → Settings → Developer settings → OAuth Apps → `finance-nl.com`                        |
-| Redirect URI at the provider    | Authorized redirect URI `https://auth.finance-nl.com/realms/myapps/broker/google/endpoint`                 | Authorization callback URL `https://auth.finance-nl.com/realms/myapps/broker/github/endpoint` |
+| Redirect URI at the provider    | Authorized redirect URIs `https://auth.zettelkast.com/realms/myapps/broker/google/endpoint` and, until the old name is retired, the same on `auth.finance-nl.com`                 | Callback URLs `https://auth.zettelkast.com/realms/myapps/broker/github/endpoint` and, until the old name is retired, the same on `auth.finance-nl.com` |
 
 - **Trust email on for Google:** Google returns only addresses it has
   verified, so a new account from Google starts with its email verified.
@@ -363,7 +375,7 @@ with three types:
 - `email/`: parent `keycloak`. Only `html/template.ftl`, the HTML layout of
   every email, is replaced (inline styles, Light's colours, no web font; a
   body's link becomes a button, with no plain link under it since UX-19;
-  the footer only names the service, "Finance Tracker · app.finance-nl.com"),
+  the footer only names the service, "Finance Tracker · finance.zettelkast.com"),
   and two
   subjects are set in `messages/messages_en.properties`. The bodies and every
   plain-text version stay Keycloak's.
@@ -371,7 +383,7 @@ with three types:
   never keycloak.v2's or keycloak.v3's own dark mode.
 
 Which theme a page shows: the cookie `ft_theme` (`blue`, `light` or `dark`),
-which the app writes on a choice with `Domain=finance-nl.com`, else the
+which the app writes on a choice with `Domain=zettelkast.com`, else the
 device (dark gives Blue, light or none Light), followed live while there is
 no cookie. Nothing on the server reads the cookie.
 
@@ -514,8 +526,8 @@ no cookie. Nothing on the server reads the cookie.
   repository D-335, set up by the PM in the owner's browser on 2026-11-17, free
   plan, the owner's own account, email alerts with no delay and no repeat, the
   default location, a 5-minute interval): HTTP(S) monitors of
-  `https://app.finance-nl.com/` and of
-  `https://auth.finance-nl.com/realms/myapps/.well-known/openid-configuration`,
+  `https://finance.zettelkast.com/` and of
+  `https://auth.zettelkast.com/realms/myapps/.well-known/openid-configuration`,
   both Up at their first check. A duplicate monitor of the first URL was made
   while the account was being created; the owner decides which to delete. It
   doesn't cover the api (it counts a 401 as down), so an api-only outage is
@@ -690,7 +702,7 @@ Expected last line: `== Summary: 11 ok, 0 fail ==`. The script needs
 
 1. HTTP redirects to HTTPS;
 2. the certificate is valid and the realm answers;
-3. the discovery document's issuer is `https://auth.finance-nl.com/realms/myapps`;
+3. the discovery document's issuer is `https://auth.zettelkast.com/realms/myapps`;
 4. JWKS lists signing keys;
 5. `smoke-test` gets a token with `client_credentials`;
 6. the token's `iss` matches the issuer;
@@ -718,7 +730,7 @@ the prompt:
 
 ```bash
 IFS= read -rs -p 'smoke-test client secret: ' s; echo
-(umask 077; printf 'DOMAIN=auth.finance-nl.com\nREALM=myapps\nCLIENT_ID=smoke-test\nCLIENT_SECRET=%s\n' "$s" > deploy/smoke.env)
+(umask 077; printf 'DOMAIN=auth.zettelkast.com\nREALM=myapps\nCLIENT_ID=smoke-test\nCLIENT_SECRET=%s\n' "$s" > deploy/smoke.env)
 unset s
 ```
 
@@ -756,7 +768,7 @@ Afterwards, disable it again:
    still enabled.
 
    ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://auth.finance-nl.com/realms/myapps/protocol/openid-connect/token \
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://auth.zettelkast.com/realms/myapps/protocol/openid-connect/token \
      -d grant_type=client_credentials -d client_id=automation-cli --data-urlencode client_secret@/root/automation-cli.secret
    ```
 
@@ -857,7 +869,7 @@ deploy checklist with the suite", writes every command out):
   `{ }` whatever it holds.
 - The client `finance-tracker` gets no login theme of its own: the realm's
   applies. Its name (`Finance Tracker`) and base URL
-  (`https://app.finance-nl.com/`) give the account console's "Back to Finance
+  (`https://finance.zettelkast.com/`) give the account console's "Back to Finance
   Tracker" (the app links to `…/account?referrer=finance-tracker`, which
   Keycloak 26.7 turns into the client's base URL; no `referrer_uri`, so no
   redirect URI is added).
@@ -922,7 +934,7 @@ keycloak`) if it still fails.
 2. Write the new secret to `myapps_googlesecret` or `myapps_githubsecret`
    with the commands above, **on the server**.
 3. Sign in with that provider in a private window at
-   `https://auth.finance-nl.com/realms/myapps/account/`. A failure shows
+   `https://auth.zettelkast.com/realms/myapps/account/`. A failure shows
    up as `IDENTITY_PROVIDER_LOGIN_ERROR` in the events and as a WARN line
    in the Keycloak log.
 4. Only then disable and delete the old secret at the provider.
@@ -953,9 +965,9 @@ values; for a new app, change the variables at the top.
    ```bash
    app=finance-tracker
    app_name='Finance Tracker'
-   base=https://app.finance-nl.com/
-   callback=https://app.finance-nl.com/login/oauth2/code/keycloak
-   logout_to=https://app.finance-nl.com/
+   base=https://finance.zettelkast.com/
+   callback=https://finance.zettelkast.com/login/oauth2/code/keycloak
+   logout_to=https://finance.zettelkast.com/
    cid=$(kc create clients -r myapps -i -s clientId=$app -s "name=$app_name" \
      -s protocol=openid-connect -s publicClient=false -s clientAuthenticatorType=client-secret \
      -s standardFlowEnabled=true -s implicitFlowEnabled=false -s directAccessGrantsEnabled=false \
@@ -1003,9 +1015,9 @@ values; for a new app, change the variables at the top.
    events for the two rejected ones:
 
    ```bash
-   auth=https://auth.finance-nl.com/realms/myapps/protocol/openid-connect/auth
+   auth=https://auth.zettelkast.com/realms/myapps/protocol/openid-connect/auth
    q='client_id=finance-tracker&response_type=code&scope=openid&state=test&nonce=test'
-   ok='redirect_uri=https%3A%2F%2Fapp.finance-nl.com%2Flogin%2Foauth2%2Fcode%2Fkeycloak'
+   ok='redirect_uri=https%3A%2F%2Ffinance.zettelkast.com%2Flogin%2Foauth2%2Fcode%2Fkeycloak'
    bad='redirect_uri=https%3A%2F%2Fevil.example%2Flogin%2Foauth2%2Fcode%2Fkeycloak'
    pkce='code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'
    curl -s -o /dev/null -w '%{http_code}\n' "$auth?$q&$ok&$pkce"    # 200: the login page
@@ -1039,7 +1051,7 @@ and holds the tokens itself:
 
 Caddy in this stack owns ports 80 and 443 and the certificates, so other
 projects on this server get their HTTPS from it. Finance Tracker at
-`https://app.finance-nl.com` is the example throughout: its code is cloned to
+`https://finance.zettelkast.com` is the example throughout: its code is cloned to
 `/opt/finance-tracker` on the server, and its stack is the compose project
 `finance-tracker-prod` in `/opt/finance-tracker/deploy/app`. A project
 brings two things, both from its own repository and runbook:
@@ -1071,7 +1083,7 @@ Rules:
   through `caddy-site remove`.** Never copy, edit or delete a file in
   `/opt/caddy-sites` directly. Caddy imports every `*.caddy` there, and one
   it can't read stops Caddy from starting at its next restart (a deploy,
-  the automatic reboot at 04:00 UTC), which takes `auth.finance-nl.com` down
+  the automatic reboot at 04:00 UTC), which takes `auth.zettelkast.com` down
   too. `caddy-site` validates a file before it goes live, and `sync.sh`
   validates the Caddyfile with the site files before every deploy.
   `caddy-site` is `/usr/local/sbin/caddy-site` on the server, installed by
@@ -1081,7 +1093,7 @@ Rules:
 - `sync.sh` creates `edge` and `/opt/caddy-sites` when they are missing and
   never writes into the directory. Nothing removes either of them.
 - Keycloak and Postgres are not on `edge`. A project's backend reaches
-  Keycloak at `https://auth.finance-nl.com`, through the server's public
+  Keycloak at `https://auth.zettelkast.com`, through the server's public
   address, like any other client.
 - **Names on `edge`:** every container on `edge` is named with its project's
   name as a prefix, `finance-` for Finance Tracker (its containers there are
@@ -1207,17 +1219,17 @@ different from its repository.
 
 Check the result. **On the server**, Caddy's messages since the install
 (for a new hostname, a `certificate obtained successfully` line for
-`app.finance-nl.com` within a minute, and no `error` lines):
+`finance.zettelkast.com` within a minute, and no `error` lines):
 
 ```bash
-cd /opt/auth && docker compose logs --since 10m caddy | grep -v '"http.log.access' | grep -E 'error|app.finance-nl.com'
+cd /opt/auth && docker compose logs --since 10m caddy | grep -v '"http.log.access' | grep -E 'error|finance.zettelkast.com'
 ```
 
-**On the laptop**, the site answers and `auth.finance-nl.com` still passes
+**On the laptop**, the site answers and `auth.zettelkast.com` still passes
 the smoke test (`== Summary: 11 ok, 0 fail ==`):
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' https://app.finance-nl.com/
+curl -s -o /dev/null -w '%{http_code}\n' https://finance.zettelkast.com/
 deploy/smoke-test.sh
 ```
 
@@ -1234,7 +1246,7 @@ It moves `/opt/caddy-sites/finance.caddy` into a new directory under
 prints `✅ Site finance removed. The file is kept as …`. If Caddy rejected
 the configuration without the file, it puts the file back and says so.
 **On the laptop**,
-`curl -s -o /dev/null -w '%{http_code}\n' https://app.finance-nl.com/` now
+`curl -s -o /dev/null -w '%{http_code}\n' https://finance.zettelkast.com/` now
 prints `000`: Caddy no longer has a certificate for the name. Then take the
 project's containers off `edge` (in its own compose file, or by stopping the
 project the way its runbook says; never `docker compose down -v`, which

@@ -1,6 +1,6 @@
 # auth_server
 
-Keycloak, Postgres and Caddy for `auth.finance-nl.com`. `PRODUCTION.md` is the
+Keycloak, Postgres and Caddy for `auth.zettelkast.com` (`auth.finance-nl.com` only redirects there). `PRODUCTION.md` is the
 runbook, `deploy/` is what runs, and `change_log.mdx` records every task.
 
 ## Production safety

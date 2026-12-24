@@ -2,7 +2,7 @@
 # Puts another project's Caddy site file live, or takes it offline, so that
 # /opt/caddy-sites only ever holds files the running Caddy accepts: a file Caddy
 # can't read would stop it from starting at the next restart (a deploy, the
-# 04:00 reboot), and auth.finance-nl.com with it. deploy/sync.sh installs this
+# 04:00 reboot), and auth.zettelkast.com with it. deploy/sync.sh installs this
 # script on the server as /usr/local/sbin/caddy-site. On the server, as root:
 #   caddy-site install /root/finance.caddy   validate, put it live as /opt/caddy-sites/finance.caddy, reload
 #   caddy-site remove finance                move /opt/caddy-sites/finance.caddy to /root/caddy-sites-removed/, reload
